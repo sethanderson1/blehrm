@@ -96,9 +96,21 @@ class PolarH10Client(BlehrmClientInterface):
             ibi = np.ceil(ibi / 1024 * 1000)
             ibis.append(ibi)
 
-        sample_time = time.time_ns()/1.0e9
+        packet_arrival_time = time.time_ns()/1.0e9
 
-        return np.array([[sample_time, ibi] for ibi in ibis])
+        # Reconstruct timestamps: work backwards from packet arrival time
+        # The most recent IBI (last in list) occurred closest to packet_arrival_time
+        # Each previous IBI occurred further back in time
+        result = []
+        current_time = packet_arrival_time
+        for ibi in reversed(ibis):
+            result.append([current_time, ibi])
+            current_time -= ibi / 1000.0  # Subtract IBI in seconds
+
+        # Reverse to maintain chronological order (oldest first)
+        result.reverse()
+
+        return np.array(result)
 
     async def start_acc_stream(self, callback):
         self.set_acc_callback(callback)
