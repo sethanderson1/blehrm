@@ -40,6 +40,7 @@ class PolarH10Client(BlehrmClientInterface):
         self.polar_to_epoch_s = 0
         self.first_acc_record = True
         self.first_ecg_record = True
+        self._pmd_notifications_started = False
     
     @staticmethod
     def is_supported(device_name):
@@ -112,10 +113,36 @@ class PolarH10Client(BlehrmClientInterface):
 
         return np.array(result)
 
+    def _pmd_data_handler(self, sender, data):
+        """
+        Unified handler for PMD (Polar Measurement Data) notifications.
+        Routes to appropriate processor based on data type byte.
+        Data type byte (data[0]):
+        - 0x00: ECG data
+        - 0x02: Accelerometer data
+        """
+        if data[0] == 0x00:  # ECG data
+            result = self._ecg_data_processor(data)
+            if result is not None and len(result) > 0:
+                for row in result:
+                    if row.ndim > 1:
+                        self.logger.warning("More than one ECG data row")
+                    self.ecg_callback(row)
+        elif data[0] == 0x02:  # Accelerometer data
+            result = self._acc_data_processor(data)
+            if result is not None and len(result) > 0:
+                for row in result:
+                    if row.ndim > 1:
+                        self.logger.warning("More than one ACC data row")
+                    self.acc_callback(row)
+
     async def start_acc_stream(self, callback):
         self.set_acc_callback(callback)
         await self.bleak_client.write_gatt_char(PolarH10Client.PMD_CHAR1_UUID, PolarH10Client.ACC_WRITE, response=True)
-        await self.bleak_client.start_notify(PolarH10Client.PMD_CHAR2_UUID, self._acc_data_handler)
+        # Only start notifications if not already started (shared with ECG)
+        if not self._pmd_notifications_started:
+            await self.bleak_client.start_notify(PolarH10Client.PMD_CHAR2_UUID, self._pmd_data_handler)
+            self._pmd_notifications_started = True
 
     async def stop_acc_stream(self):
         await self.bleak_client.stop_notify(PolarH10Client.PMD_CHAR2_UUID)
@@ -164,7 +191,10 @@ class PolarH10Client(BlehrmClientInterface):
     async def start_ecg_stream(self, callback):
         self.set_ecg_callback(callback)
         await self.bleak_client.write_gatt_char(PolarH10Client.PMD_CHAR1_UUID, PolarH10Client.ECG_WRITE, response=True)
-        await self.bleak_client.start_notify(PolarH10Client.PMD_CHAR2_UUID, self._ecg_data_handler)
+        # Only start notifications if not already started (shared with ACC)
+        if not self._pmd_notifications_started:
+            await self.bleak_client.start_notify(PolarH10Client.PMD_CHAR2_UUID, self._pmd_data_handler)
+            self._pmd_notifications_started = True
 
     async def stop_ecg_stream(self):
         await self.bleak_client.stop_notify(PolarH10Client.PMD_CHAR2_UUID)
